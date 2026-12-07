@@ -1,0 +1,39 @@
+name: update-prices
+# Weekly: read Anthropic's pricing and models pages, and commit models.json when prices or models changed.
+# Checks in catalog.py refuse anything that looks wrong (a missing family, a price that moved more than 5x);
+# the job then fails and GitHub emails the repository owner instead of committing.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python skills/console-models/catalog.py --update skills/console-models/models.json
+      - run: python -m pip install -r skills/console-models/requirements.txt
+      - run: python -m unittest discover -s tests
+        env:
+          CONSOLE_MODELS_HOME: ${{ runner.temp }}/state
+          CONSOLE_MODELS_NO_REFRESH: "1"
+      - name: commit if anything changed
+        run: |
+          git diff --quiet && exit 0
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path(".claude-plugin/plugin.json")
+          d = json.loads(p.read_text())
+          major, minor, patch = d["version"].split(".")
+          d["version"] = f"{major}.{minor}.{int(patch) + 1}"  # plugin installs update when the version moves
+          p.write_text(json.dumps(d, indent=2) + "\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update model prices from Anthropic's pricing page"
+          git push

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+# runner output and records, if someone runs it inside the repo
+*-out/
+research-out/
+*.raw.json
+*.partial.md
+*.prompt.md
+.batch-*.json

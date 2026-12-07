@@ -1,0 +1,16 @@
+{
+  "name": "console-models",
+  "owner": {
+    "name": "peterlololsss"
+  },
+  "metadata": {
+    "description": "console-models: other Claude models on your Anthropic Console balance, from Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "console-models",
+      "source": "./",
+      "description": "Consult other Claude models through the Anthropic API on your Console balance, with cost estimates and limits."
+    }
+  ]
+}
