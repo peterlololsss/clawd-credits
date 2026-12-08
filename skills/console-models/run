@@ -1,15 +1,11 @@
 #!/bin/sh
-# Entry point: run.py with its own Python. The venv lives in the state folder, outside the skill folder, because
-# tools that copy skill folders around (plugin caches, skill managers) break a venv's links.
+# Entry point: run.py with any Python 3.9 or newer. Standard library only, so there is nothing to install.
 d=$(cd "$(dirname "$0")" && pwd)
-if [ -n "$CONSOLE_MODELS_VENV" ]; then v=$CONSOLE_MODELS_VENV
-elif [ -n "$CONSOLE_MODELS_HOME" ]; then v=$CONSOLE_MODELS_HOME/venv
-elif [ -n "$CONSOLE_API_STATE" ]; then v=$CONSOLE_API_STATE/venv
-elif [ -d "$HOME/.cache/console-api-run" ]; then v=$HOME/.cache/console-api-run/venv
-else v=${XDG_CACHE_HOME:-$HOME/.cache}/console-models/venv
-fi
-if ! "$v/bin/python" -c "import anthropic" 2>/dev/null; then
-  echo "console-models is not set up. Run once: python3 '$d/install.py'" >&2
-  exit 1
-fi
-exec "$v/bin/python" "$d/run.py" "$@"
+for p in "$CONSOLE_MODELS_PYTHON" python3 python; do
+  if [ -n "$p" ] && command -v "$p" >/dev/null 2>&1 &&
+     "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+    exec "$p" "$d/run.py" "$@"
+  fi
+done
+echo "console-models needs Python 3.9 or newer on PATH (or set CONSOLE_MODELS_PYTHON)" >&2
+exit 1

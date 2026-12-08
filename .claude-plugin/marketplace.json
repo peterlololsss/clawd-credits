@@ -1,16 +1,16 @@
 {
-  "name": "console-models",
+  "name": "clawd-credits",
   "owner": {
     "name": "peterlololsss"
   },
   "metadata": {
-    "description": "console-models: other Claude models on your Anthropic Console balance, from Claude Code."
+    "description": "clawd-credits: spend your Anthropic Console credits from Claude Code."
   },
   "plugins": [
     {
-      "name": "console-models",
+      "name": "clawd-credits",
       "source": "./",
-      "description": "Consult other Claude models through the Anthropic API on your Console balance, with cost estimates and limits."
+      "description": "Second opinions from Fable, outside reviews, parallel research and batch jobs on your Anthropic Console credits, with cost estimates and limits."
     }
   ]
 }

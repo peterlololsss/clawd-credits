@@ -11,18 +11,16 @@
   smoke                                          one tiny call: key and balance OK?
   key set|check|delete                           store the API key in the system keychain (never printed)
   update-prices                                  refresh prices and models from Anthropic's pricing page
+  doctor                                         free setup checks, and what to do next
 
 -i (repeatable) takes a file, a folder (git-aware; skips secrets, binaries, lockfiles), a glob, - for stdin,
 a PDF, an image or a URL. -m takes fable, opus, sonnet, haiku or a model id. `run <command> -h` lists flags.
 """
 import argparse, base64, glob as globlib, hashlib, json, math, os, pathlib, random, re, string, struct, subprocess, sys, tempfile, threading, time, zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import catalog
-
-if sys.argv[1:2] in (["key"], ["update-prices"]):
-    anthropic = None  # these two work before the SDK is installed
-else:
-    import anthropic
+if sys.version_info < (3, 9):
+    sys.exit("console-models needs Python 3.9 or newer")
+import api, catalog, keystore  # this folder's own modules; standard library only, nothing to install
 
 Path = pathlib.Path
 for _s in (sys.stdout, sys.stderr):  # Windows consoles default to a legacy code page; answers are UTF-8
@@ -31,7 +29,7 @@ for _s in (sys.stdout, sys.stderr):  # Windows consoles default to a legacy code
 
 # Prices, model ids and limits come from models.json, refreshed from Anthropic's pricing page (see catalog.py).
 # Batches halve token prices; a model with a long-prompt rate card switches to it past its threshold.
-CAT = catalog.load(refresh=sys.argv[1:2] not in ([], ["cost"], ["collect"], ["key"], ["update-prices"], ["-h"], ["--help"]))
+CAT = catalog.load(refresh=sys.argv[1:2] not in ([], ["cost"], ["collect"], ["key"], ["update-prices"], ["doctor"], ["-h"], ["--help"]))
 MODELS = CAT["aliases"]
 SHORT = {v: k for k, v in MODELS.items()}
 SEARCH_USD = CAT.get("web_search_per_search") or 0.01
@@ -53,7 +51,7 @@ OUT_GUESS = {"low": 1500, "medium": 3000, "high": 6000, "xhigh": 12000}  # outpu
 MAX_OUT = min(CAT["models"][m].get("max_output") or 128_000 for m in MODELS.values())  # one synchronous call, thinking included
 DEEP = {"xhigh": 64_000, "max": MAX_OUT}  # least output budget these efforts need, or they stop mid-thought
 WEB_IN_GUESS = 80_000      # search results and pages one web job reads, for estimates (seen: 24K to 150K)
-SUBCOMMANDS = ("ask", "reply", "review", "research", "map", "jobs", "collect", "cost", "smoke", "key", "update-prices")
+SUBCOMMANDS = ("ask", "reply", "review", "research", "map", "jobs", "collect", "cost", "smoke", "key", "update-prices", "doctor")
 OWN_FILES = re.compile(r"\.(out|partial|prompt)\.(md|json)$")
 RECORDS = re.compile(r"(\.\d+)?\.raw\.json$|\.(partial|prompt)\.md$|^\.batch-\w+\.json$")  # the runner's own
 VAR = re.compile(r"\{\{\s*([\w.-]+)\s*\}\}")
@@ -305,23 +303,10 @@ def key_place():
 
 
 def find_key():
-    """(key, where) from the environment or the system keychain; (None, why) when there is none."""
+    """(key, where) from the environment or the system's secret store; (None, why) when there is none."""
     if os.environ.get(KEY_ENV):
         return os.environ[KEY_ENV].strip(), KEY_ENV
-    svc, acct = key_place()
-    if sys.platform == "darwin":  # the macOS Keychain through its own tool: no extra package, no access prompt
-        r = subprocess.run(["security", "find-generic-password", "-s", svc, "-a", acct, "-w"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip(), f"macOS Keychain ({svc} / {acct})"
-    try:
-        import keyring  # Windows Credential Manager, the Linux Secret Service (GNOME Keyring, KWallet), macOS Keychain
-        k = keyring.get_password(svc, acct)
-        if k:
-            return k.strip(), f"system keyring ({svc} / {acct})"
-        why = f"no key in the system keyring under {svc} / {acct}"
-    except Exception as e:
-        why = f"no usable system keyring ({type(e).__name__})"
-    return None, why
+    return keystore.get(*key_place())
 
 
 def key():
@@ -337,27 +322,49 @@ def cmd_key(x):
         k, where = find_key()
         return print(f"key found in {where}" if k else f"no key: {where}")
     if x.action == "delete":
-        if sys.platform == "darwin":
-            subprocess.run(["security", "delete-generic-password", "-s", svc, "-a", acct], capture_output=True)
-        try:
-            import keyring
-            keyring.delete_password(svc, acct)
-        except Exception:
-            pass
+        keystore.delete(svc, acct)
         return print(f"deleted the key stored under {svc} / {acct}")
     if not sys.stdin.isatty():
-        sys.exit("run `run key set` in a terminal: it asks for the key without showing it")
-    if sys.platform == "darwin":  # security asks for the key itself, so it never appears in a process list
-        print(f"Paste the Anthropic API key (from console.anthropic.com) when asked; it is stored as {svc} / {acct}.")
-        r = subprocess.run(["security", "add-generic-password", "-U", "-s", svc, "-a", acct, "-w"])
-        sys.exit(r.returncode)
-    import getpass
-    import keyring
-    k = getpass.getpass("Anthropic API key (from console.anthropic.com, not shown): ").strip()
-    if not k.startswith("sk-ant-"):
-        sys.exit("that doesn't look like an Anthropic API key (they start with sk-ant-); nothing stored")
-    keyring.set_password(svc, acct, k)
-    print(f"stored in the system keyring as {svc} / {acct}")
+        sys.exit("run `key set` in a terminal of your own: it asks for the key without showing it")
+    print(keystore.set_interactive(svc, acct))
+
+
+def cmd_doctor(x):
+    """Free checks an installing agent can read: each line 'ok' or 'todo', then what to do next. Spends nothing."""
+    here = Path(__file__).resolve().parent
+    run = here / ("run.cmd" if os.name == "nt" else "run")
+    todo = []
+    say = lambda ok, what: print(f"{'ok  ' if ok else 'todo'} {what}")
+    say(True, f"Python {sys.version.split()[0]} at {sys.executable}")
+    say(True, f"skill folder {here}")
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / ".write-test").write_text("x")
+        (STATE / ".write-test").unlink()
+        say(True, f"state folder {STATE} is writable")
+    except OSError as e:
+        say(False, f"state folder {STATE} is not writable ({e}); set CONSOLE_MODELS_HOME to a folder that is")
+        todo.append("agent: set CONSOLE_MODELS_HOME to a writable folder")
+    age = catalog._age_days(CAT)
+    say(age <= catalog.MAX_AGE_DAYS, f"prices from {CAT.get('updated')} ({int(age)} days old; runs refresh them after "
+        f"{catalog.MAX_AGE_DAYS})")
+    try:  # no key: the answer is a 401, which proves the network path and certificates work
+        api.Client(api_key="none", max_retries=0, timeout=15)._json("GET", "/v1/models")
+        say(True, "api.anthropic.com is reachable")
+    except api.APIError as e:
+        reachable = e.status_code is not None
+        say(reachable, "api.anthropic.com is reachable" if reachable else f"cannot reach api.anthropic.com: {e.message}")
+        if not reachable:
+            todo.append("user: fix the network or certificates for api.anthropic.com")
+    k, where = find_key()
+    say(bool(k), f"API key found in {where}" if k else f"no API key: {where}")
+    if not k:
+        todo.append(f"user, in their own terminal (never the agent): {run} key set   (or set {KEY_ENV})")
+    else:
+        todo.append(f"agent: tell the user, then run `{run} smoke`: one tiny paid call (under $0.001) that checks the key "
+                    "and the balance")
+    print("\nNEXT:\n" + "\n".join(f"- {t}" for t in todo))
+    sys.exit(0 if k and len(todo) == 1 else 1)
 
 
 def cmd_update_prices(x):
@@ -376,7 +383,7 @@ def cmd_update_prices(x):
 def make_client():
     for v in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
         os.environ.pop(v, None)  # the key goes to Anthropic only, whatever a proxy setup exported
-    return anthropic.Anthropic(api_key=key(), base_url="https://api.anthropic.com", timeout=3600, max_retries=2)
+    return api.Client(api_key=key(), base_url="https://api.anthropic.com", timeout=600, max_retries=2)
 
 
 def strict(s):
@@ -617,7 +624,7 @@ def explain(e):
 
 def lost_turn(e, kind, model, **kw):
     """(reason, cost) for a call that raised. Rounds billed before the failure still go to the ledger."""
-    why = explain(e) if isinstance(e, anthropic.APIError) else f"{type(e).__name__}: {str(e)[:200]}"
+    why = explain(e) if isinstance(e, api.APIError) else f"{type(e).__name__}: {str(e)[:200]}"
     msgs = getattr(e, "msgs", None) or []
     usd = turn_cost(msgs) if msgs else 0.0
     if msgs:
@@ -1094,7 +1101,7 @@ def run_batch(client, x, jobs, inp, kind, system):
         reqs = [{"custom_id": cid[j], "params": job_request(x, j, ctx, tools, system, inp.urls)} for j in todo]
         try:
             bid = client.messages.batches.create(requests=reqs).id
-        except anthropic.APIError as e:
+        except api.APIError as e:
             why = explain(e)
             return t.end() if halt_why else sys.exit(f"FAIL batch not created: {why}")
         state.write_text(json.dumps({"id": bid}))
@@ -1104,7 +1111,7 @@ def run_batch(client, x, jobs, inp, kind, system):
     while True:
         try:
             b = client.messages.batches.retrieve(bid)
-        except anthropic.APIError as e:
+        except api.APIError as e:
             why = explain(e)
             if halt_why:
                 return t.end()  # the state file stays: the same command resumes later
@@ -1325,7 +1332,7 @@ def cmd_smoke(x):
     try:
         m = client.messages.create(model=x.model, max_tokens=64, output_config={"effort": "low"},
                                    messages=[{"role": "user", "content": "Say ok"}])
-    except anthropic.APIError as e:
+    except api.APIError as e:
         note(f"FAIL {explain(e)}")
         fail_exit(True)
     ledger("smoke", x.model, turn_cost([m]), [m])
@@ -1386,6 +1393,7 @@ def parse():
     sub.add_parser("smoke", parents=[api], help="one tiny call: key and balance OK?")
     ky = sub.add_parser("key", help="store, check or delete the API key in the system keychain")
     ky.add_argument("action", choices=("set", "check", "delete"))
+    sub.add_parser("doctor", help="free setup checks; says what the user or agent still has to do")
     up = sub.add_parser("update-prices", help="refresh prices and models from Anthropic's pricing page")
     up.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
 
@@ -1422,6 +1430,8 @@ def main():
         return cmd_key(x)
     if x.cmd == "update-prices":
         return cmd_update_prices(x)
+    if x.cmd == "doctor":
+        return cmd_doctor(x)
     if x.cmd == "cost":
         return cmd_cost(x)
     if x.cmd == "collect":

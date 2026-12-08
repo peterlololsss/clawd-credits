@@ -103,5 +103,65 @@ class Runner(unittest.TestCase):
         self.assertNotIn("sk-ant", r.stdout + r.stderr)  # the key itself is never shown
 
 
+class StreamFolding(unittest.TestCase):
+    """api.py folds server-sent events into one message the way the official SDK does."""
+
+    def test_events_become_one_message(self):
+        import api
+        events = [
+            {"type": "message_start", "message": {"id": "m", "model": "claude-haiku-5-5", "content": [],
+                                                  "usage": {"input_tokens": 10, "output_tokens": 1}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "server_tool_use", "id": "t", "name": "web_search", "input": {}}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"query": '}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '"x"}'}},
+            {"type": "content_block_stop", "index": 1},
+            {"type": "content_block_start", "index": 2, "content_block": {"type": "text", "text": "", "citations": None}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": "Hel"}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": "lo"}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "citations_delta", "citation": {"url": "u"}}},
+            {"type": "content_block_stop", "index": 2},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 42}},
+            {"type": "message_stop"},
+        ]
+        s = api._Stream(None, {}, None)
+        s._resp = [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events]
+        s._resp = [line + b"\n" for chunk in s._resp for line in chunk.split(b"\n")[:-1]]
+        s._events = s._read()
+        m = s.get_final_message()
+        self.assertEqual(m.stop_reason, "end_turn")
+        self.assertEqual(m.usage.output_tokens, 42)
+        self.assertEqual(m.usage.input_tokens, 10)
+        self.assertEqual([b.type for b in m.content], ["thinking", "server_tool_use", "text"])
+        self.assertEqual(m.content[0].signature, "sig")
+        self.assertEqual(m.content[1].model_dump()["input"], {"query": "x"})
+        self.assertEqual(m.content[2].text, "Hello")
+        self.assertEqual(m.content[2].model_dump(exclude_none=True)["citations"], [{"url": "u"}])
+
+    def test_stream_error_event_raises(self):
+        import api
+        s = api._Stream(None, {}, None)
+        s._resp = [b'data: {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}\n', b"\n"]
+        s._events = s._read()
+        with self.assertRaises(api.APIError):
+            s.get_final_message()
+
+
+@unittest.skipUnless(os.name == "nt", "Windows Credential Manager")
+class WindowsKeystore(unittest.TestCase):
+    def test_round_trip(self):
+        import keystore
+        target = "clawd-credits-test:ci"
+        keystore._win_write(target, "sk-ant-test-roundtrip")
+        try:
+            self.assertEqual(keystore._win_read(target), "sk-ant-test-roundtrip")
+        finally:
+            keystore._win_delete(target)
+        self.assertIsNone(keystore._win_read(target))
+
+
 if __name__ == "__main__":
     unittest.main()

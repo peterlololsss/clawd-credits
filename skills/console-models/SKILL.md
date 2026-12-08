@@ -5,7 +5,7 @@ description: Runs prompts on other Claude models (Fable, Opus, Sonnet, Haiku) th
 
 # Other Claude models, on the Anthropic Console balance
 
-`run` below is the `run` script in this skill's folder (`run.cmd` on Windows); type its full path each time (shell variables don't persist between commands). If it says it is not set up, or `STOPPED: no API key`, give the user the command it prints to run in their own terminal: you never handle the key. It calls the Anthropic API with the user's Console key, so every call spends real money from that balance. Runs under the $10 limit need no OK from the user. It reads inputs from disk itself: pass files by path with `-i`, never paste their contents into the question.
+`run` below is the `run` script in this skill's folder (`run.cmd` on Windows); type its full path each time (shell variables don't persist between commands). If a run stops with `STOPPED: no API key` or another setup problem, run `run doctor` (free) and do what its NEXT lines say; a step marked for the user, such as `run key set`, is theirs to run in their own terminal: you never ask for, see or store the key. It calls the Anthropic API with the user's Console key, so every call spends real money from that balance. Runs under the $10 limit need no OK from the user. It reads inputs from disk itself: pass files by path with `-i`, never paste their contents into the question.
 
 | Need | Command |
 |---|---|

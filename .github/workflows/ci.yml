@@ -27,10 +27,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r skills/console-models/requirements.txt
-      - run: python -m unittest discover -s tests -v
-      - name: install and dry-run through the wrapper
-        run: python skills/console-models/install.py
+      - name: tests (standard library only; nothing is installed)
+        run: python -m unittest discover -s tests -v
       - if: runner.os != 'Windows'
         run: skills/console-models/run ask "hi" --dry-run
       - if: runner.os == 'Windows'

@@ -1,10 +1,18 @@
 {
-  "name": "console-models",
-  "version": "0.1.0",
-  "description": "Consult Fable, Opus, Sonnet or Haiku through the Anthropic API on your Console balance: second opinions, outside reviews, parallel research, batch jobs, with cost estimates and limits.",
-  "author": { "name": "peterlololsss" },
-  "homepage": "https://github.com/peterlololsss/console-models",
-  "repository": "https://github.com/peterlololsss/console-models",
+  "name": "clawd-credits",
+  "version": "0.2.0",
+  "description": "Spend the API credits your Claude plan includes (or any Anthropic Console balance) from Claude Code: second opinions from Fable, outside reviews, parallel research and batch jobs, with cost estimates and limits.",
+  "author": {
+    "name": "peterlololsss"
+  },
+  "homepage": "https://github.com/peterlololsss/clawd-credits",
+  "repository": "https://github.com/peterlololsss/clawd-credits",
   "license": "MIT",
-  "keywords": ["anthropic-api", "second-opinion", "code-review", "research", "batch"]
+  "keywords": [
+    "anthropic-api",
+    "second-opinion",
+    "code-review",
+    "research",
+    "batch"
+  ]
 }
